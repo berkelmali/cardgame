@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: a732d70869d468744a2f0cbe1b46ce00
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - definition: {instanceID: 0}
+  - cardBackSprite: {fileID: 5947207149539484358, guid: eb2ebe76a787d364790f388b75e5689e, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

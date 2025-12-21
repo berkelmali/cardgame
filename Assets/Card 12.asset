@@ -1,0 +1,17 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cd055177792ba8e4290bbb49e3760f42, type: 3}
+  m_Name: Card 12
+  m_EditorClassIdentifier: Assembly-CSharp::PlayingCardDefinition
+  cardSuit: 0
+  cardRank: 13
+  artwork: {fileID: 5081690391371264783, guid: d90afa397a2afe348b781f7ed8b5c370, type: 3}
