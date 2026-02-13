@@ -1,7 +1,14 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI; // UI Scaling
 using System.Linq;
 using TMPro;
+
+public enum GameState
+{
+    Normal,
+    Challenge
+}
 
 public class GameManager : MonoBehaviour
 {
@@ -10,13 +17,12 @@ public class GameManager : MonoBehaviour
     public Transform playPileLocation;
     
     [Header("--- OYUN UI (TEXT NESNELERİ) ---")]
-    // Listeyle uğraşma, bunları tek tek Inspector'a sürükle
     public TextMeshProUGUI gameLogText;
     public TextMeshProUGUI turnIndicatorText;
-    public TextMeshProUGUI player0NameText; // Siz
-    public TextMeshProUGUI player1NameText; // Sol
-    public TextMeshProUGUI player2NameText; // Üst
-    public TextMeshProUGUI player3NameText; // Sağ
+    public TextMeshProUGUI player0NameText; // Siz (Bottom)
+    public TextMeshProUGUI player1NameText; // Sol (Left)
+    public TextMeshProUGUI player2NameText; // Üst (Top)
+    public TextMeshProUGUI player3NameText; // Sağ (Right)
 
     [Header("--- MENÜ UI ---")]
     public GameObject mainMenuPanel;
@@ -39,23 +45,29 @@ public class GameManager : MonoBehaviour
     private List<GameObject> playPileVisuals = new List<GameObject>();
     
     private int currentPlayerIndex = 0;
-    private int challengeCount = 0;
-    private int challengeOriginator = -1;
     
+    // --- STATE MACHINE FIELDS ---
+    public GameState currentState = GameState.Normal;
+    private int challengeAttacker = -1; // Who played the face card
+    private int challengeChancesLeft = 0; // How many chances the defender has left
+
     public bool isSlapPending = false;
     private string activeSlapRule = null;
     private List<int> eliminatedPlayers = new List<int>();
 
-    // --- BAŞLANGIÇ (SADECE MENÜYÜ AÇAR) ---
+    // --- BAŞLANGIÇ ---
     void Start()
     {
-        // 1. Menüyü Aç
+        // 1. Professional UI Setup
+        SetupProfessionalUI();
+
+        // 2. Menüyü Aç
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
 
-        // 2. Oyun UI'larını Gizle
+        // 3. Oyun UI'larını Gizle
         ActivateGameUI(false);
 
-        // 3. Mesaj
+        // 4. Mesaj
         if (gameLogText != null) gameLogText.text = "Lütfen isminizi girin...";
     }
 
@@ -67,14 +79,52 @@ public class GameManager : MonoBehaviour
         // 1. Menüyü Kapat
         if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
 
-        // 2. Oyun UI'larını Aç (İsimler, Log, Sıra)
+        // 2. Oyun UI'larını Aç
         ActivateGameUI(true);
 
         // 3. Oyunu Başlat
         InitializeGame();
     }
 
-    // --- UI AÇMA/KAPAMA (GARANTİ YÖNTEM) ---
+    // --- UI SCALING & SETUP ---
+    private void SetupProfessionalUI()
+    {
+        // Find Canvas
+        Canvas canvas = FindObjectOfType<Canvas>();
+        if (canvas != null)
+        {
+            // Add/Configure Canvas Scaler
+            CanvasScaler scaler = canvas.GetComponent<CanvasScaler>();
+            if (scaler == null) scaler = canvas.gameObject.AddComponent<CanvasScaler>();
+
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
+        }
+
+        // Configure Anchors & Pivots for Players
+        SetRectTransform(player0NameText, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 150)); // Bottom Center
+        SetRectTransform(player1NameText, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(150, 0)); // Left Center
+        SetRectTransform(player2NameText, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -150)); // Top Center
+        SetRectTransform(player3NameText, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0)); // Right Center
+
+        // Ensure Turn Indicator is visible somewhere top-left or similar
+        SetRectTransform(turnIndicatorText, new Vector2(0, 1), new Vector2(0, 1), new Vector2(200, -50));
+    }
+
+    private void SetRectTransform(TextMeshProUGUI textComp, Vector2 anchor, Vector2 pivot, Vector2 anchoredPos)
+    {
+        if (textComp != null)
+        {
+            RectTransform rect = textComp.rectTransform;
+            rect.anchorMin = anchor;
+            rect.anchorMax = anchor;
+            rect.pivot = pivot;
+            rect.anchoredPosition = anchoredPos;
+        }
+    }
+
     private void ActivateGameUI(bool isActive)
     {
         if (gameLogText != null) gameLogText.gameObject.SetActive(isActive);
@@ -96,12 +146,16 @@ public class GameManager : MonoBehaviour
     private void InitializeGame()
     {
         if (deckManager == null) { Debug.LogError("HATA: DeckManager atanmamış!"); return; }
-        if (gameLogText != null) gameLogText.text = ""; // Eski yazıları sil
-        //Oyun Durumunu Sıfırla ---
+        if (gameLogText != null) gameLogText.text = "";
+
+        // Oyun Durumunu Sıfırla
+        currentState = GameState.Normal;
         isSlapPending = false;
         activeSlapRule = null;
-        challengeCount = 0;
-        challengeOriginator = -1;
+        challengeAttacker = -1;
+        challengeChancesLeft = 0;
+        eliminatedPlayers.Clear();
+
         // İsim Listesini Doldur
         playerNames.Clear();
         playerNames.Add(GetPlayerUsername());
@@ -126,10 +180,10 @@ public class GameManager : MonoBehaviour
             playerDecks[i % 4].Enqueue(fullDeck[i]);
         }
 
-        // İsimleri Ekrana Yaz
         UpdatePlayerNamesUI();
-
         LogGameEvent($"--- Oyun Başladı! {playerNames[0]} Başlıyor ---");
+
+        currentPlayerIndex = 0;
         UpdateTurnIndicator();
 
         // *** İLK KARTI OTOMATİK AT (GÖRSEL BAŞLASIN DİYE) ***
@@ -151,7 +205,9 @@ public class GameManager : MonoBehaviour
         }
 
         // Bot Sırası
-        if (currentPlayerIndex != 0 && !isSlapPending && !IsInvoking("BotTurnAction"))
+        // REMOVED !isSlapPending to allow game flow. Bots play unless logic prevents it.
+        // Logic: Only play if it's bot's turn.
+        if (currentPlayerIndex != 0 && !IsInvoking("BotTurnAction"))
         {
             Invoke("BotTurnAction", botPlayDelay);
         }
@@ -165,87 +221,136 @@ public class GameManager : MonoBehaviour
         }
         else if (currentPlayerIndex != 0)
         {
-            GoToNextPlayer(); // Kartı yoksa pas geç
+            // If bot has no cards, handle logic (usually handled in PlayCard checks, but safe guard here)
+             if (playerDecks[currentPlayerIndex].Count == 0)
+             {
+                 EliminatePlayer(currentPlayerIndex);
+                 GoToNextPlayer();
+             }
         }
     }
 
-    // --- KART OYNAMA ---
+    // --- KART OYNAMA (CORE LOGIC REFACTORED) ---
     public void PlayCard()
     {
         CancelInvoke("BotTurnAction");
 
+        // 0. Check Elimination / End Game Condition
         if (playerDecks[currentPlayerIndex].Count == 0)
         {
             EliminatePlayer(currentPlayerIndex);
+
+            // If defender runs out of cards during a challenge, they lose immediately.
+            if (currentState == GameState.Challenge)
+            {
+                LogGameEvent($"{playerNames[currentPlayerIndex]} kartı bitti! Challenge'ı kaybetti.");
+                WinChallenge(challengeAttacker);
+                return;
+            }
+
             GoToNextPlayer();
             return;
         }
 
-        // 1. Kartı çek
+        // 1. Play Card
         PlayingCardDefinition cardToPlay = playerDecks[currentPlayerIndex].Dequeue();
         playPileDefinitions.Add(cardToPlay);
 
-        // 2. UI Güncelle
         UpdatePlayerNamesUI();
-
-        // 3. Görsel Yarat
         CreateCardVisual(cardToPlay);
-
         LogGameEvent($"{playerNames[currentPlayerIndex]} attı: {cardToPlay.CardName}");
 
-        // 4. Slap Kontrolü
+        // 2. Slap Check (Runs every card)
         activeSlapRule = GameRules.CheckForSlap(playPileDefinitions);
         if (activeSlapRule != null)
         {
             isSlapPending = true;
             LogGameEvent($"SLAP FIRSATI: {activeSlapRule}!");
-            CheckBotSlapOpportunity(); // Botlar da vurmaya çalışsın
+            CheckBotSlapOpportunity();
         }
 
-        // 5. Challenge Kontrolü
-        CheckForChallengeRule(cardToPlay);
-    }
+        // 3. Challenge Logic (State Machine)
+        bool isFaceCard = (cardToPlay.ChallengeCount > 0);
 
-    private void CheckForChallengeRule(PlayingCardDefinition cardPlayed)
-    {
-        if (cardPlayed == null) return;
-
-        if (cardPlayed.ChallengeCount > 0)
+        if (currentState == GameState.Normal)
         {
-            challengeCount = cardPlayed.ChallengeCount;
-            challengeOriginator = currentPlayerIndex;
-            GoToNextPlayer();
-        }
-        else if (challengeCount > 0)
-        {
-            challengeCount--;
-            if (challengeCount == 0)
+            if (isFaceCard)
             {
-                LogGameEvent($"{playerNames[challengeOriginator]} kazandı!");
-                AwardPile(challengeOriginator);
-                currentPlayerIndex = challengeOriginator;
-                challengeOriginator = -1;
-                UpdateTurnIndicator();
+                // Start Challenge
+                StartChallenge(currentPlayerIndex, cardToPlay.ChallengeCount);
+                // Turn passes to next player to defend
+                GoToNextPlayer();
             }
             else
             {
+                // Normal Play
                 GoToNextPlayer();
             }
         }
-        else
+        else if (currentState == GameState.Challenge)
         {
-            GoToNextPlayer();
+            if (isFaceCard)
+            {
+                // Counter-Attack (Passing the Challenge)
+                LogGameEvent($"{playerNames[currentPlayerIndex]} karşılık verdi! Challenge devrediyor.");
+                StartChallenge(currentPlayerIndex, cardToPlay.ChallengeCount);
+                // Turn passes to next player to defend
+                GoToNextPlayer();
+            }
+            else
+            {
+                // Defense Attempt
+                challengeChancesLeft--;
+                LogGameEvent($"{playerNames[currentPlayerIndex]} savunuyor... {challengeChancesLeft} hak kaldı.");
+
+                if (challengeChancesLeft <= 0)
+                {
+                    // Defense Failed -> Attacker Wins
+                    LogGameEvent($"{playerNames[currentPlayerIndex]} savunmayı başaramadı!");
+                    WinChallenge(challengeAttacker);
+                }
+                else
+                {
+                    // Continue Defending
+                    // IMPORTANT: Do NOT change currentPlayerIndex.
+                    // Bot will play again automatically via Update -> BotTurnAction
+                    // Human player must press Space again.
+                }
+            }
         }
     }
 
-    // --- GÖRSEL YARATMA (DÜZELTİLMİŞ) ---
+    private void StartChallenge(int attackerIndex, int chances)
+    {
+        currentState = GameState.Challenge;
+        challengeAttacker = attackerIndex;
+        challengeChancesLeft = chances; // Example: King = 3
+        LogGameEvent($"CHALLENGE BAŞLADI! {playerNames[attackerIndex]} saldırdı. Sıradaki oyuncunun {chances} hakkı var.");
+    }
+
+    private void WinChallenge(int winnerIndex)
+    {
+        LogGameEvent($"{playerNames[winnerIndex]} KAZANDI!");
+        AwardPile(winnerIndex);
+
+        // Winner starts the next round
+        currentPlayerIndex = winnerIndex;
+
+        // Reset State
+        currentState = GameState.Normal;
+        challengeAttacker = -1;
+        challengeChancesLeft = 0;
+
+        UpdateTurnIndicator();
+
+        // If winner is bot, play immediately
+        if (currentPlayerIndex != 0) Invoke("BotTurnAction", 1.0f);
+    }
+
+    // --- GÖRSEL YARATMA ---
     private void CreateCardVisual(PlayingCardDefinition cardDef)
     {
-        if (deckManager == null || deckManager.cardPrefab == null || playPileLocation == null)
-        {
-            Debug.LogError("HATA: CardPrefab veya Location eksik!"); 
-            return; 
-        }
+        if (deckManager == null || deckManager.cardPrefab == null || playPileLocation == null) return;
 
         GameObject newCardGO = Instantiate(deckManager.cardPrefab, playPileLocation.position, Quaternion.identity);
         newCardGO.transform.parent = playPileLocation;
@@ -259,11 +364,9 @@ public class GameManager : MonoBehaviour
 
         playPileVisuals.Add(newCardGO);
         
-        // Kartları biraz kaydırarak üst üste koy
         float offset = playPileVisuals.Count * 0.02f;
         newCardGO.transform.position = playPileLocation.position + new Vector3(offset, offset, -offset);
         
-        // Sorting Order
         SpriteRenderer sr = newCardGO.GetComponent<SpriteRenderer>();
         if (sr != null) sr.sortingOrder = playPileVisuals.Count + 5;
     }
@@ -291,15 +394,18 @@ public class GameManager : MonoBehaviour
         LogGameEvent($"{playerNames[playerIndex]} SLAP YAPTI!");
         AwardPile(playerIndex);
         
+        // Reset everything on successful Slap
         currentPlayerIndex = playerIndex;
-        challengeCount = 0;
+        currentState = GameState.Normal;
+        challengeAttacker = -1;
+        challengeChancesLeft = 0;
+
         activeSlapRule = null;
         isSlapPending = false;
         
-        CancelInvoke(); // Bot slaplarını iptal et
+        CancelInvoke();
         UpdateTurnIndicator();
         
-        // Kazanan hemen kart atsın
         Invoke("PlayCard", 1.0f);
     }
 
@@ -317,7 +423,7 @@ public class GameManager : MonoBehaviour
     {
         if (playerDecks[playerIndex].Count > 0)
         {
-            playerDecks[playerIndex].Dequeue();
+            playerDecks[playerIndex].Dequeue(); // Lose a card
             LogGameEvent($"{playerNames[playerIndex]} hatalı slap yaptı, kart yandı.");
             UpdatePlayerNamesUI();
         }
@@ -332,7 +438,6 @@ public class GameManager : MonoBehaviour
     private void UpdatePlayerNamesUI()
     {
         if (playerNames.Count < 4) return;
-
         if (player0NameText != null) player0NameText.text = $"{playerNames[0]}\n({playerDecks[0].Count})";
         if (player1NameText != null) player1NameText.text = $"{playerNames[1]}\n({playerDecks[1].Count})";
         if (player2NameText != null) player2NameText.text = $"{playerNames[2]}\n({playerDecks[2].Count})";
@@ -349,6 +454,12 @@ public class GameManager : MonoBehaviour
     {
         if (turnIndicatorText != null)
             turnIndicatorText.text = $"SIRA: {playerNames[currentPlayerIndex]}";
+
+        if (currentState == GameState.Challenge)
+        {
+             if (turnIndicatorText != null)
+                turnIndicatorText.text += $" (SAVUNMA: {challengeChancesLeft})";
+        }
     }
 
     // --- BOT SLAP AI ---
@@ -367,7 +478,6 @@ public class GameManager : MonoBehaviour
     private System.Collections.IEnumerator BotSlapCoroutine(int botIndex, float delay)
     {
         yield return new WaitForSeconds(delay);
-        // Slap hala geçerliyse vur
         if (isSlapPending && activeSlapRule != null)
         {
             HandleSlap(botIndex);
